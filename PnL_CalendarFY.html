@@ -1,0 +1,1807 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PnL Calendar</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --green: #81D6A6;
+      --green-dim: rgba(129, 214, 166, 0.12);
+      --green-border: rgba(129, 214, 166, 0.30);
+      --red: #FB4B69;
+      --red-dim: rgba(251, 75, 105, 0.12);
+      --red-border: rgba(251, 75, 105, 0.30);
+      --blue: #378ADD;
+      --sol-purple: #9945FF;
+      --amber: #F2C46D;
+      --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --notion-panel: rgba(15, 16, 20, 0.88);
+      --notion-sidebar: rgba(12, 13, 17, 0.92);
+      --notion-line: rgba(255, 255, 255, 0.08);
+      --notion-muted: #8f8d86;
+      --notion-soft: #6f6d67;
+      --notion-editor: #f2efe8;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      font-family: var(--font);
+      background: radial-gradient(circle at top, rgba(255, 255, 255, 0.04), transparent 30%),
+        linear-gradient(180deg, #06070a 0%, #0a0a0e 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    #wallpaper-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background: radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.035), transparent 22%),
+        radial-gradient(circle at 80% 75%, rgba(255, 255, 255, 0.03), transparent 20%),
+        #0a0a0e;
+    }
+
+    #app {
+      position: relative;
+      z-index: 10;
+      width: 820px;
+      max-width: 98vw;
+      border-radius: 22px;
+      padding: 20px 22px 18px;
+      color: #e8e7e0;
+      overflow: hidden;
+      background: rgba(8, 8, 12, 0.30);
+      backdrop-filter: blur(26px) saturate(1.35);
+      -webkit-backdrop-filter: blur(26px) saturate(1.35);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.03) inset,
+        0 28px 70px rgba(0, 0, 0, 0.58),
+        0 1px 0 rgba(255, 255, 255, 0.08) inset;
+      isolation: isolate;
+    }
+
+    .app-wallpaper {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background: #0a0a0e;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      filter: saturate(1.05) contrast(1.02) brightness(0.82);
+      transform: scale(1.02);
+    }
+
+    .app-wallpaper::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(4, 5, 8, 0.40), rgba(7, 8, 12, 0.56)),
+        radial-gradient(circle at top left, rgba(255, 255, 255, 0.08), transparent 24%),
+        radial-gradient(circle at bottom right, rgba(255, 255, 255, 0.04), transparent 22%);
+      pointer-events: none;
+    }
+
+    .app-content {
+      position: relative;
+      z-index: 2;
+    }
+
+    #app::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.18), transparent);
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    #app::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.08), transparent 22%),
+        radial-gradient(circle at 15% 10%, rgba(255, 255, 255, 0.05), transparent 18%);
+      mix-blend-mode: screen;
+      opacity: 0.55;
+    }
+
+    /* ── Sync status ── */
+    .sync-indicator {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 10px;
+      color: #595954;
+      transition: color 0.3s;
+    }
+    .sync-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #595954;
+      transition: background 0.3s;
+      flex-shrink: 0;
+    }
+    .sync-indicator.syncing .sync-dot { background: var(--amber); animation: pulse 1s infinite; }
+    .sync-indicator.syncing { color: var(--amber); }
+    .sync-indicator.synced .sync-dot { background: var(--green); }
+    .sync-indicator.synced { color: var(--green); }
+    .sync-indicator.error .sync-dot { background: var(--red); }
+    .sync-indicator.error { color: var(--red); }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+    /* ── Top bar ── */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      gap: 10px;
+    }
+
+    .app-brand {
+      font-size: 14px;
+      font-weight: 600;
+      color: #f0efe8;
+      letter-spacing: 0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .cur-pill {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 20px;
+      padding: 3px 10px 3px 6px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      color: #d3d1c8;
+      transition: background 0.15s, border-color 0.15s;
+      user-select: none;
+      backdrop-filter: blur(16px) saturate(1.3);
+      -webkit-backdrop-filter: blur(16px) saturate(1.3);
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.10) inset, 0 8px 18px rgba(0, 0, 0, 0.16);
+    }
+
+    .cur-pill:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+
+    .cur-pill .cur-icon {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .cur-pill.usd .cur-icon {
+      background: transparent;
+      border: 1.5px solid rgba(255, 255, 255, 0.55);
+      color: rgba(255, 255, 255, 0.8);
+      font-size: 9px;
+    }
+
+    .cur-pill.sol .cur-icon {
+      background: transparent;
+      border: none;
+    }
+
+    .month-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .month-nav .month-label {
+      font-size: 14px;
+      font-weight: 500;
+      color: #cfcdc4;
+      min-width: 130px;
+      text-align: center;
+    }
+
+    .nav-btn {
+      background: none;
+      border: none;
+      color: rgba(255, 255, 255, 0.46);
+      font-size: 16px;
+      cursor: pointer;
+      padding: 4px 6px;
+      transition: color 0.15s;
+    }
+
+    .nav-btn:hover {
+      color: #fff;
+    }
+
+    /* ── PnL Bar ── */
+    .pnl-bar-wrap {
+      margin-bottom: 12px;
+    }
+
+    .pnl-bar-net {
+      font-size: 16px;
+      font-weight: 760;
+      margin-bottom: 6px;
+      letter-spacing: -0.01em;
+    }
+
+    .pnl-bar-track {
+      position: relative;
+      width: 100%;
+      height: 4px;
+      border-radius: 2px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .pnl-bar-green {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      background: var(--green);
+      border-radius: 2px 0 0 2px;
+      transition: width 0.4s ease;
+    }
+
+    .pnl-bar-red {
+      position: absolute;
+      right: 0;
+      top: 0;
+      bottom: 0;
+      background: var(--red);
+      border-radius: 0 2px 2px 0;
+      transition: width 0.4s ease;
+    }
+
+    .pnl-bar-labels {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 5px;
+    }
+
+    /* ── UPDATED: bold + 1px larger ── */
+    .pnl-bar-label {
+      font-size: 11px;
+      color: #6b6b66;
+      font-weight: 700;
+    }
+
+    .pnl-bar-label.win {
+      color: var(--green);
+    }
+
+    .pnl-bar-label.loss {
+      color: var(--red);
+    }
+
+    /* ── Summary ── */
+    .summary-strip {
+      margin-bottom: 12px;
+    }
+
+    .summary-subgrid {
+      display: grid;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .summary-card {
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      padding: 10px 12px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+      min-width: 0;
+    }
+
+    .summary-card-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: #7e7c75;
+      margin-bottom: 5px;
+    }
+
+    .summary-card-value {
+      font-size: 14px;
+      font-weight: 760;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      line-height: 1.2;
+    }
+
+    .summary-card-value.added {
+      color: var(--amber);
+      text-shadow: 0 0 8px rgba(242, 196, 109, 0.20);
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+
+    .summary-card-value.added .sub-added {
+      font-size: 11px;
+      opacity: 0.95;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .pos {
+      color: var(--green);
+      text-shadow: 0 0 8px rgba(129, 214, 166, 0.35);
+    }
+
+    .neg {
+      color: var(--red);
+      text-shadow: 0 0 8px rgba(251, 75, 105, 0.35);
+    }
+
+    .neu {
+      color: #e8e7e0;
+    }
+
+    .added-text {
+      color: var(--amber);
+      text-shadow: 0 0 8px rgba(242, 196, 109, 0.22);
+    }
+
+    /* ── Calendar ── */
+    .cal-wrap {
+      width: 100%;
+    }
+
+    .day-headers {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+      margin-bottom: 4px;
+    }
+
+    .day-header {
+      text-align: center;
+      font-size: 11px;
+      font-weight: 500;
+      color: #61615d;
+      padding: 2px 0;
+    }
+
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+    }
+
+    .day-cell {
+      position: relative;
+      overflow: hidden;
+      border-radius: 12px;
+      min-height: 92px;
+      cursor: pointer;
+      padding: 8px 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(20px) saturate(1.45);
+      -webkit-backdrop-filter: blur(20px) saturate(1.45);
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset,
+        0 12px 32px rgba(0, 0, 0, 0.18),
+        0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+      transition: border-color 0.15s, background 0.15s, transform 0.10s, box-shadow 0.15s;
+    }
+
+    .day-cell::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 8%;
+      right: 8%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.26), transparent);
+      pointer-events: none;
+    }
+
+    .day-cell::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at top left, rgba(255, 255, 255, 0.14), transparent 28%),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 45%);
+      opacity: 0.75;
+      pointer-events: none;
+      mix-blend-mode: screen;
+    }
+
+    .day-cell:hover {
+      border-color: rgba(255, 255, 255, 0.19);
+      transform: scale(1.025);
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.15) inset, 0 16px 42px rgba(0, 0, 0, 0.22),
+        0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+    }
+
+    .day-cell.empty {
+      background: none;
+      border: none;
+      cursor: default;
+      pointer-events: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      box-shadow: none;
+    }
+
+    .day-cell.today {
+      border: 1px solid rgba(55, 138, 221, 0.9) !important;
+      box-shadow: 0 0 0 1px rgba(55, 138, 221, 0.25), 0 12px 30px rgba(55, 138, 221, 0.10),
+        0 1px 0 rgba(255, 255, 255, 0.10) inset;
+    }
+
+    .day-cell.profit {
+      background: linear-gradient(180deg, rgba(129, 214, 166, 0.16), rgba(129, 214, 166, 0.05)),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03));
+      border-color: var(--green-border);
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.13) inset, 0 12px 32px rgba(0, 0, 0, 0.18),
+        inset 0 0 24px rgba(129, 214, 166, 0.06);
+    }
+
+    .day-cell.loss {
+      background: linear-gradient(180deg, rgba(251, 75, 105, 0.16), rgba(251, 75, 105, 0.05)),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03));
+      border-color: var(--red-border);
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.13) inset, 0 12px 32px rgba(0, 0, 0, 0.18),
+        inset 0 0 24px rgba(251, 75, 105, 0.06);
+    }
+
+    .day-cell.added-day {
+      background: linear-gradient(180deg, rgba(242, 196, 109, 0.22), rgba(242, 196, 109, 0.08)),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03));
+      border-color: rgba(242, 196, 109, 0.45);
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.13) inset, 0 12px 32px rgba(0, 0, 0, 0.18),
+        inset 0 0 24px rgba(242, 196, 109, 0.10);
+    }
+
+    .day-num {
+      position: absolute;
+      top: 7px;
+      left: 9px;
+      font-size: 10px;
+      color: #75756f;
+      font-weight: 500;
+    }
+
+    .day-pnl {
+      font-size: 15px;
+      font-weight: 760;
+      text-align: center;
+      line-height: 1.2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      letter-spacing: -0.01em;
+      position: relative;
+      z-index: 2;
+    }
+
+    .day-pnl .sol-icon-sm {
+      width: 11px;
+      height: 11px;
+      flex-shrink: 0;
+    }
+
+    .day-added {
+      margin-top: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--amber);
+      text-align: center;
+      position: relative;
+      z-index: 2;
+      line-height: 1.2;
+      max-width: 100%;
+      text-shadow: 0 0 8px rgba(242, 196, 109, 0.16);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1px;
+    }
+
+    .day-added .added-sub {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 9px;
+      opacity: 0.96;
+    }
+
+    .day-trades {
+      position: absolute;
+      bottom: 6px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 9px;
+      color: #8c8a84;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      z-index: 2;
+    }
+
+    /* ── Bottom bar ── */
+    .bottom-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 14px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .streak-info {
+      font-size: 11px;
+      color: #64645f;
+    }
+
+    .streak-info span {
+      color: var(--green);
+      font-weight: 600;
+    }
+
+    .sol-rate {
+      font-size: 11px;
+      color: #64645f;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .sol-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--sol-purple);
+      display: inline-block;
+    }
+
+    /* ── Wallpaper bar ── */
+    .wp-bar {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 12px;
+      padding-top: 11px;
+      border-top: 0.5px solid rgba(255, 255, 255, 0.08);
+      flex-wrap: wrap;
+    }
+
+    .wp-label {
+      font-size: 10px;
+      color: #595954;
+      flex-shrink: 0;
+    }
+
+    .wp-note {
+      font-size: 10px;
+      color: #7b786f;
+      margin-left: 4px;
+    }
+
+    .wp-swatch {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      cursor: pointer;
+      border: 2px solid transparent;
+      transition: border-color 0.2s, transform 0.15s;
+      flex-shrink: 0;
+      box-shadow: 0 1px 10px rgba(0, 0, 0, 0.18);
+    }
+
+    .wp-swatch:hover { transform: scale(1.2); }
+    .wp-swatch.active { border-color: #fff; }
+
+    .wp-custom-thumbs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .wp-custom-thumb {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      cursor: pointer;
+      border: 2px solid transparent;
+      background-size: cover;
+      background-position: center;
+      transition: border-color 0.2s, transform 0.15s;
+      position: relative;
+      flex-shrink: 0;
+      box-shadow: 0 1px 10px rgba(0, 0, 0, 0.18);
+    }
+
+    .wp-custom-thumb:hover { transform: scale(1.2); }
+    .wp-custom-thumb.active { border-color: #fff; }
+
+    .wp-custom-thumb .del-x {
+      display: none;
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--red);
+      color: #fff;
+      font-size: 8px;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 2;
+    }
+
+    .wp-custom-thumb:hover .del-x { display: flex; }
+
+    .upload-btn {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1.5px dashed rgba(255, 255, 255, 0.25);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      color: rgba(255, 255, 255, 0.35);
+      transition: background 0.15s, color 0.15s;
+      flex-shrink: 0;
+      user-select: none;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .upload-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      color: #fff;
+    }
+
+    #fileInput { display: none; }
+
+    /* ── Modal ── */
+    .modal-bg {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.66);
+      z-index: 200;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    .modal-bg.open { display: flex; }
+
+    .modal {
+      background: rgba(12, 12, 18, 0.82);
+      backdrop-filter: blur(30px) saturate(1.3);
+      -webkit-backdrop-filter: blur(30px) saturate(1.3);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      border-radius: 24px;
+      color: #e8e7e0;
+      font-family: var(--font);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.06) inset;
+      overflow: hidden;
+    }
+
+    .modal-wide {
+      width: min(1180px, 96vw);
+      height: min(84vh, 820px);
+      display: grid;
+      grid-template-columns: 360px minmax(0, 1fr);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)),
+        rgba(10, 10, 14, 0.92);
+    }
+
+    .modal-left {
+      padding: 24px;
+      border-right: 1px solid var(--notion-line);
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)),
+        var(--notion-sidebar);
+      min-width: 0;
+    }
+
+    .modal-notes {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), rgba(255, 255, 255, 0.008)),
+        var(--notion-panel);
+    }
+
+    .notes-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100%;
+      height: 100%;
+    }
+
+    .notes-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 18px 24px 14px;
+      border-bottom: 1px solid var(--notion-line);
+      background: rgba(255, 255, 255, 0.01);
+      flex-shrink: 0;
+    }
+
+    .notes-topbar-left {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .notes-head {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--notion-muted);
+    }
+
+    .notes-sub {
+      font-size: 13px;
+      color: var(--notion-soft);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .notes-meta {
+      font-size: 12px;
+      color: #7c7a74;
+      flex-shrink: 0;
+    }
+
+    .notes-editor-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      padding: 0;
+    }
+
+    .notes-area {
+      flex: 1;
+      width: 100%;
+      min-height: 100%;
+      resize: none;
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      color: var(--notion-editor);
+      padding: 28px 30px 32px;
+      font-family: var(--font);
+      font-size: 15px;
+      line-height: 1.75;
+      outline: none;
+      box-shadow: none;
+      letter-spacing: 0.002em;
+    }
+
+    .notes-area:focus { border: none; box-shadow: none; outline: none; }
+    .notes-area::placeholder { color: #6f6d67; }
+
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      flex-shrink: 0;
+      gap: 14px;
+    }
+
+    .modal-title {
+      font-size: 24px;
+      line-height: 1.1;
+      font-weight: 760;
+      letter-spacing: -0.03em;
+      color: #f3f1ea;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .close-btn {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      cursor: pointer;
+      font-size: 20px;
+      color: #6e6c66;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      flex-shrink: 0;
+      transition: 0.15s ease;
+    }
+
+    .close-btn:hover {
+      color: #f2efe8;
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.1);
+    }
+
+    .rate-hint {
+      font-size: 11px;
+      color: #666661;
+      margin-bottom: 20px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .form-label {
+      font-size: 11px;
+      color: #8a877f;
+      margin-bottom: 7px;
+      display: block;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .dual-input {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 18px;
+      flex-shrink: 0;
+    }
+
+    .input-group { position: relative; }
+
+    .form-input {
+      width: 100%;
+      padding: 11px 36px 11px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 12px;
+      font-size: 14px;
+      color: #e8e7e0;
+      background: rgba(255, 255, 255, 0.045);
+      font-family: var(--font);
+      transition: border-color 0.15s, background 0.15s;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .form-input:focus {
+      outline: none;
+      border-color: rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    .input-suffix {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 11px;
+      font-weight: 600;
+      color: #666661;
+      pointer-events: none;
+    }
+
+    .sol-suffix { color: var(--sol-purple); }
+
+    .helper-text {
+      font-size: 11px;
+      color: #76736d;
+      margin: -10px 0 16px;
+      line-height: 1.45;
+    }
+
+    .save-btn {
+      width: 100%;
+      padding: 12px;
+      background: rgba(129, 214, 166, 0.90);
+      color: #07110b;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      font-family: var(--font);
+      transition: opacity 0.15s, transform 0.15s;
+      flex-shrink: 0;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      margin-top: 4px;
+    }
+
+    .save-btn:hover { opacity: 0.92; transform: translateY(-1px); }
+    .save-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+    .del-btn {
+      width: 100%;
+      padding: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--red);
+      border: 1px solid rgba(251, 75, 105, 0.35);
+      border-radius: 12px;
+      font-size: 13px;
+      cursor: pointer;
+      font-family: var(--font);
+      margin-top: 10px;
+      transition: background 0.15s;
+      flex-shrink: 0;
+      visibility: hidden;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .del-btn.show { visibility: visible; }
+    .del-btn:hover { background: rgba(251, 75, 105, 0.08); }
+
+    .input-error { border-color: var(--red) !important; }
+
+    .panel-divider {
+      height: 1px;
+      background: var(--notion-line);
+      margin: 18px 0;
+      flex-shrink: 0;
+    }
+
+    .panel-tip {
+      margin-top: auto;
+      padding-top: 18px;
+      font-size: 12px;
+      color: #7a7871;
+      line-height: 1.55;
+    }
+
+    @media (max-width: 980px) {
+      .modal-wide { width: 95vw; height: 88vh; grid-template-columns: 320px minmax(0, 1fr); }
+      .notes-area { padding: 24px 22px 28px; }
+    }
+
+    @media (max-width: 780px) {
+      .modal-wide { width: 95vw; height: 92vh; grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+      .modal-left { border-right: none; border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding: 20px; }
+      .notes-topbar { padding: 14px 18px 12px; }
+      .notes-area { min-height: 260px; padding: 22px 18px 26px; font-size: 14px; line-height: 1.7; }
+      .panel-tip { margin-top: 14px; padding-top: 0; }
+    }
+
+    @media (max-width: 600px) {
+      #app { padding: 16px 12px 14px; }
+      .day-cell { min-height: 72px; }
+      .day-pnl { font-size: 13px; }
+      .modal-wide { width: 100vw; height: 100dvh; max-width: 100vw; border-radius: 0; }
+      .modal { border-radius: 0; }
+      .dual-input { grid-template-columns: 1fr; }
+      .modal-title { font-size: 20px; }
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="wallpaper-layer"></div>
+
+  <div id="app">
+    <div class="app-wallpaper" id="appWallpaper"></div>
+
+    <div class="app-content">
+      <!-- Top bar -->
+      <div class="top-bar">
+        <div class="app-brand">
+          PNL Calendar
+          <div class="cur-pill usd" id="curPill" onclick="toggleCurrency()">
+            <div class="cur-icon" id="curIcon">$</div>
+            <span id="curLabel">USD</span>
+          </div>
+        </div>
+        <div style="flex:1;"></div>
+        <div class="month-nav">
+          <button class="nav-btn" id="prevBtn">&#8592;</button>
+          <span class="month-label" id="monthTitle"></span>
+          <button class="nav-btn" id="nextBtn">&#8594;</button>
+          <button class="nav-btn" id="todayBtn" style="font-size:12px;color:rgba(255,255,255,0.35);margin-left:2px;">Today</button>
+        </div>
+        <div class="sync-indicator" id="syncIndicator" style="opacity:0;pointer-events:none;">
+          <div class="sync-dot"></div>
+          <span id="syncLabel"></span>
+        </div>
+      </div>
+
+      <!-- ── PnL Win/Loss Bar ── -->
+      <div class="pnl-bar-wrap" id="pnlBarWrap">
+        <div class="pnl-bar-net" id="pnlBarNet"></div>
+        <div class="pnl-bar-track">
+          <div class="pnl-bar-green" id="pnlBarGreen" style="width:0%"></div>
+          <div class="pnl-bar-red" id="pnlBarRed" style="width:0%"></div>
+        </div>
+        <div class="pnl-bar-labels">
+          <span class="pnl-bar-label win" id="pnlBarLeft"></span>
+          <span class="pnl-bar-label loss" id="pnlBarRight"></span>
+        </div>
+      </div>
+
+      <!-- Summary -->
+      <div class="summary-strip" id="summary"></div>
+
+      <!-- Calendar -->
+      <div class="cal-wrap">
+        <div class="day-headers" id="dayHeaders"></div>
+        <div class="cal-grid" id="calGrid"></div>
+      </div>
+
+      <!-- Bottom bar -->
+      <div class="bottom-bar">
+        <div class="streak-info" id="streakInfo"></div>
+        <div class="sol-rate">
+          <span class="sol-dot"></span>
+          <span id="rateLabel">fetching SOL...</span>
+        </div>
+      </div>
+
+      <!-- Wallpaper bar -->
+      <div class="wp-bar">
+        <span class="wp-label">Window wallpaper</span>
+        <span class="wp-note" id="wpNote">loading…</span>
+        <span class="wp-swatch active" data-bg="void" style="background:#0a0a0e;outline:1px solid #333" title="Void"></span>
+        <span class="wp-swatch" data-bg="ocean" style="background:linear-gradient(135deg,#185fa5,#042c53)" title="Ocean"></span>
+        <span class="wp-swatch" data-bg="forest" style="background:linear-gradient(135deg,#1a5c34,#0a2e1a)" title="Forest"></span>
+        <span class="wp-swatch" data-bg="sunset" style="background:linear-gradient(135deg,#a33c1c,#e58a2a)" title="Sunset"></span>
+        <span class="wp-swatch" data-bg="aurora" style="background:linear-gradient(135deg,#1d9e75,#9945FF)" title="Aurora"></span>
+        <span class="wp-swatch" data-bg="rose" style="background:linear-gradient(135deg,#4b1528,#f4c0d1)" title="Rose"></span>
+        <span class="wp-swatch" data-bg="carbon" style="background:repeating-linear-gradient(45deg,#1a1a1a 0px,#1a1a1a 2px,#333 2px,#333 8px)" title="Carbon"></span>
+        <span class="wp-swatch" data-bg="minimal" style="background:#f5f4f0;outline:1px solid #ccc" title="Minimal"></span>
+        <div class="wp-custom-thumbs" id="customThumbs"></div>
+        <div class="upload-btn" id="uploadBtn" title="Upload wallpaper from device">+</div>
+        <input type="file" id="fileInput" accept="image/*,image/gif,video/mp4,video/webm,video/ogg" multiple />
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div class="modal-bg" id="modalBg">
+    <div class="modal modal-wide">
+      <div class="modal-left">
+        <div class="modal-header">
+          <span class="modal-title" id="modalTitle">Add trade data</span>
+          <button class="close-btn" id="closeModal">&#215;</button>
+        </div>
+        <div class="rate-hint">
+          <span class="sol-dot" style="display:inline-block;"></span>
+          <span id="modalRateHint">1 SOL = $87.00 (live)</span>
+        </div>
+
+        <label class="form-label">Trading PnL — type in either field, the other auto-fills</label>
+        <div class="dual-input">
+          <div class="input-group">
+            <input class="form-input" id="inputUSD" type="number" placeholder="0.00" />
+            <span class="input-suffix">USD</span>
+          </div>
+          <div class="input-group">
+            <input class="form-input" id="inputSOL" type="number" placeholder="0.000" />
+            <span class="input-suffix sol-suffix">◎</span>
+          </div>
+        </div>
+
+        <label class="form-label">Money added on this day — type in either field, the other auto-fills</label>
+        <div class="dual-input">
+          <div class="input-group">
+            <input class="form-input" id="inputAddedUSD" type="number" placeholder="0.00" />
+            <span class="input-suffix">USD</span>
+          </div>
+          <div class="input-group">
+            <input class="form-input" id="inputAddedSOL" type="number" placeholder="0.000" />
+            <span class="input-suffix sol-suffix">◎</span>
+          </div>
+        </div>
+
+        <label class="form-label">Acc balance on this day — type in either field, the other auto-fills</label>
+        <div class="dual-input">
+          <div class="input-group">
+            <input class="form-input" id="inputAccUSD" type="number" placeholder="0.00" />
+            <span class="input-suffix">USD</span>
+          </div>
+          <div class="input-group">
+            <input class="form-input" id="inputAccSOL" type="number" placeholder="0.000" />
+            <span class="input-suffix sol-suffix">◎</span>
+          </div>
+        </div>
+
+        <div class="helper-text">Set acc balance on any clicked day. After that, future balance updates from this value using pnl and money added.</div>
+
+        <button class="save-btn" id="saveBtn">Save</button>
+        <button class="del-btn" id="delBtn">Clear this day</button>
+
+        <div class="panel-divider"></div>
+        <div class="panel-tip">Use the notes panel on the right like a daily trading journal — write context, execution quality, mistakes, lessons, and any capital you deposited that day.</div>
+      </div>
+
+      <div class="modal-notes">
+        <div class="notes-shell">
+          <div class="notes-topbar">
+            <div class="notes-topbar-left">
+              <div class="notes-head">Notes</div>
+              <div class="notes-sub">Daily trading journal</div>
+            </div>
+            <div class="notes-meta">Cmd/Ctrl + Enter to save</div>
+          </div>
+          <div class="notes-editor-wrap">
+            <textarea class="notes-area" id="inputNote" placeholder="Start writing…
+
+Trading idea
+- why you entered
+- what you saw before entry
+
+Execution
+- entry quality
+- exit quality
+- sizing
+- risk handled or not
+
+Capital
+- money added today
+- why you added it
+
+Review
+- mistakes
+- what worked
+- market context
+- lesson for next session"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ── Supabase init ──────────────────────────────────────────
+    const SUPABASE_URL = 'https://dlvtzokctbhcjzcwbjaa.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_4CB1o3ys42URYARGrIo_WQ_NvF7c1b2';
+    const { createClient } = supabase;
+    const db = createClient(SUPABASE_URL, SUPABASE_KEY);
+    const TABLE = 'pnl_entries';
+
+    // ── Sync helpers ───────────────────────────────────────────
+    function setSyncState(state, msg) {
+      const el = document.getElementById('syncIndicator');
+      const lbl = document.getElementById('syncLabel');
+      el.className = 'sync-indicator ' + state;
+      lbl.textContent = msg;
+      el.style.opacity = state ? '1' : '0';
+    }
+
+    // ── Load all data from Supabase ────────────────────────────
+    async function loadAllData() {
+      setSyncState('syncing', 'loading…');
+      try {
+        const { data: rows, error } = await db.from(TABLE).select('*');
+        if (error) throw error;
+        data = {};
+        rows.forEach(row => {
+          data[row.day_key] = {
+            pnl: Number(row.pnl || 0),
+            added: Number(row.added_usd || 0),
+            addedSol: Number(row.added_sol || 0),
+            accBalance: row.acc_balance_usd != null ? Number(row.acc_balance_usd) : null,
+            accBalanceSol: row.acc_balance_sol != null ? Number(row.acc_balance_sol) : null,
+            note: row.note || ''
+          };
+        });
+        setSyncState('synced', 'synced');
+        setTimeout(() => setSyncState('', ''), 2000);
+        renderCalendar();
+      } catch (err) {
+        console.error('Load error:', err);
+        setSyncState('error', 'load failed');
+      }
+    }
+
+    // ── Persist a single day to Supabase ──────────────────────
+    async function persist(dayKey, entry) {
+      setSyncState('syncing', 'saving…');
+      try {
+        const row = {
+          day_key: dayKey,
+          pnl: entry.pnl,
+          added_usd: entry.added,
+          added_sol: entry.addedSol,
+          acc_balance_usd: entry.accBalance,
+          acc_balance_sol: entry.accBalanceSol,
+          note: entry.note
+        };
+        const { error } = await db.from(TABLE).upsert(row, { onConflict: 'day_key' });
+        if (error) throw error;
+        setSyncState('synced', 'saved ✓');
+        setTimeout(() => setSyncState('', ''), 2000);
+      } catch (err) {
+        console.error('Save error:', err);
+        setSyncState('error', 'save failed');
+      }
+    }
+
+    // ── Delete a day from Supabase ─────────────────────────────
+    async function deleteEntry(dayKey) {
+      setSyncState('syncing', 'deleting…');
+      try {
+        const { error } = await db.from(TABLE).delete().eq('day_key', dayKey);
+        if (error) throw error;
+        setSyncState('synced', 'deleted');
+        setTimeout(() => setSyncState('', ''), 2000);
+      } catch (err) {
+        console.error('Delete error:', err);
+        setSyncState('error', 'delete failed');
+      }
+    }
+
+    // ── Core app state ─────────────────────────────────────────
+    const SOL_SVG_INLINE = (size, className = '') => `<svg width="${size}" height="${size}" viewBox="0 0 397.7 311.7" xmlns="http://www.w3.org/2000/svg" class="sol-svg ${className}"><defs><linearGradient id="sg${size}${className.replace(/\W/g, '')}" x1="0%" y1="100%" x2="100%" y2="0%"><stop offset="0%" stop-color="#9945FF"/><stop offset="100%" stop-color="#14F195"/></linearGradient></defs><path d="M64.6 237.9c2.4-2.4 5.7-3.8 9.2-3.8h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1z" fill="url(#sg${size}${className.replace(/\W/g, '')})"/><path d="M64.6 3.8C67.1 1.4 70.4 0 73.8 0h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1z" fill="url(#sg${size}${className.replace(/\W/g, '')})"/><path d="M333.1 120.1c-2.4-2.4-5.7-3.8-9.2-3.8H6.5c-5.8 0-8.7 7 4.6 11.1l62.7 62.7c2.4 2.4 5.7 3.8 9.2 3.8h317.4c5.8 0 8.7-7 4.6-11.1z" fill="url(#sg${size}${className.replace(/\W/g, '')})"/></svg>`;
+
+    function setSolPillIcon() { document.getElementById('curIcon').innerHTML = SOL_SVG_INLINE(14); }
+    function setUsdPillIcon() { document.getElementById('curIcon').innerHTML = '$'; }
+
+    const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    const PRESETS = {
+      void: '#0a0a0e',
+      ocean: 'linear-gradient(160deg,#042c53 0%,#185fa5 55%,#0a1e38 100%)',
+      forest: 'linear-gradient(135deg,#0a2e1a 0%,#1a5c34 60%,#0d2414 100%)',
+      sunset: 'linear-gradient(145deg,#2a0a00 0%,#a33c1c 45%,#e58a2a 100%)',
+      aurora: 'linear-gradient(140deg,#04342c 0%,#1d9e75 40%,#9945FF 85%,#042c53 100%)',
+      rose: 'linear-gradient(135deg,#4b1528 0%,#993556 50%,#f4c0d1 100%)',
+      carbon: 'repeating-linear-gradient(45deg,#1a1a1a 0px,#1a1a1a 2px,#242424 2px,#242424 8px)',
+      minimal: '#f5f4f0'
+    };
+
+    let SOL_PRICE = 87.00, currency = 'USD', data = {}, editKey = null;
+    let customWallpapers = [], activeWp = 'void';
+    const today = new Date();
+    let curYear = today.getFullYear(), curMonth = today.getMonth();
+
+    // ── Wallpaper persistence (Supabase Storage) ───────────────
+    const STORAGE_BUCKET = 'wallpapers';
+
+    async function saveWallpaper(wp) {
+      try {
+        await db.from('pnl_settings').upsert({ key: 'wallpaper', value: wp }, { onConflict: 'key' });
+      } catch(e) { console.warn('Wallpaper save failed:', e); }
+    }
+
+    async function loadWallpaper() {
+      try {
+        const { data: setting } = await db.from('pnl_settings').select('value').eq('key', 'wallpaper').single();
+        const { data: files } = await db.storage.from(STORAGE_BUCKET).list('', { sortBy: { column: 'created_at', order: 'asc' } });
+        if (files && files.length > 0) {
+          customWallpapers = files.filter(f => f.name !== '.emptyFolderPlaceholder').map(f => {
+            const { data: urlData } = db.storage.from(STORAGE_BUCKET).getPublicUrl(f.name);
+            const isVideo = /\.(mp4|webm|ogg)$/i.test(f.name);
+            const isGif = /\.gif$/i.test(f.name);
+            return { url: urlData.publicUrl, name: f.name, isVideo, isGif, storageName: f.name };
+          });
+          renderCustomThumbs();
+        }
+        document.getElementById('wpNote').textContent = 'saved';
+        if (setting && setting.value) applyWallpaper(setting.value, false);
+      } catch(e) {
+        console.warn('Wallpaper load failed:', e);
+        document.getElementById('wpNote').textContent = 'preset only';
+      }
+    }
+
+    // ── Wallpaper apply ────────────────────────────────────────
+    function applyWallpaper(wp, persist = true) {
+      activeWp = wp;
+      if (persist) saveWallpaper(wp);
+      const layer = document.getElementById('appWallpaper');
+
+      const oldVid = layer.querySelector('video');
+      if (oldVid) oldVid.remove();
+
+      if (PRESETS[wp]) {
+        layer.style.backgroundImage = '';
+        layer.style.background = PRESETS[wp];
+        layer.style.backgroundSize = 'cover';
+        layer.style.backgroundPosition = 'center';
+      } else {
+        const idx = parseInt(wp.replace('custom-', ''), 10);
+        const entry = customWallpapers[idx];
+        if (entry) {
+          if (entry.isVideo) {
+            layer.style.background = '#000';
+            layer.style.backgroundImage = 'none';
+            const vid = document.createElement('video');
+            vid.src = entry.url;
+            vid.autoplay = true;
+            vid.loop = true;
+            vid.muted = true;
+            vid.playsInline = true;
+            vid.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.82;';
+            layer.appendChild(vid);
+          } else {
+            layer.style.background = '#000';
+            layer.style.backgroundImage = `url(${entry.url})`;
+            layer.style.backgroundSize = 'cover';
+            layer.style.backgroundPosition = 'center';
+          }
+        }
+      }
+      document.querySelectorAll('.wp-swatch,.wp-custom-thumb').forEach(s => s.classList.remove('active'));
+      const t = document.querySelector(`[data-bg="${wp}"]`) || document.querySelector(`[data-wpid="${wp}"]`);
+      if (t) t.classList.add('active');
+    }
+
+    function renderCustomThumbs() {
+      const c = document.getElementById('customThumbs');
+      c.innerHTML = '';
+      customWallpapers.forEach((wp, i) => {
+        const thumb = document.createElement('div');
+        thumb.className = `wp-custom-thumb${activeWp === `custom-${i}` ? ' active' : ''}`;
+        thumb.dataset.wpid = `custom-${i}`;
+        thumb.title = wp.name || 'Custom';
+        if (wp.isVideo) {
+          thumb.style.background = '#111';
+          thumb.style.display = 'flex';
+          thumb.style.alignItems = 'center';
+          thumb.style.justifyContent = 'center';
+          thumb.style.fontSize = '10px';
+          thumb.style.color = 'rgba(255,255,255,0.7)';
+          thumb.textContent = '▶';
+        } else {
+          thumb.style.backgroundImage = `url(${wp.url})`;
+        }
+        const dx = document.createElement('div');
+        dx.className = 'del-x'; dx.textContent = '×';
+        dx.addEventListener('click', async e => {
+          e.stopPropagation();
+          if (wp.storageName) {
+            await db.storage.from(STORAGE_BUCKET).remove([wp.storageName]);
+          }
+          customWallpapers.splice(i, 1);
+          if (activeWp === `custom-${i}`) applyWallpaper('void');
+          renderCustomThumbs();
+        });
+        thumb.appendChild(dx);
+        thumb.addEventListener('click', () => applyWallpaper(`custom-${i}`));
+        c.appendChild(thumb);
+      });
+    }
+
+    document.querySelectorAll('.wp-swatch').forEach(sw =>
+      sw.addEventListener('click', () => applyWallpaper(sw.dataset.bg))
+    );
+    document.getElementById('uploadBtn').addEventListener('click', () =>
+      document.getElementById('fileInput').click()
+    );
+    document.getElementById('fileInput').addEventListener('change', async function () {
+      const files = Array.from(this.files);
+      for (const file of files) {
+        document.getElementById('wpNote').textContent = 'uploading…';
+        const ext = file.name.split('.').pop();
+        const storageName = `wp_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
+        const isVideo = /^video\//i.test(file.type);
+        const isGif = file.type === 'image/gif';
+        try {
+          const { error } = await db.storage.from(STORAGE_BUCKET).upload(storageName, file, { cacheControl: '3600', upsert: false });
+          if (error) throw error;
+          const { data: urlData } = db.storage.from(STORAGE_BUCKET).getPublicUrl(storageName);
+          customWallpapers.push({ url: urlData.publicUrl, name: file.name, isVideo, isGif, storageName });
+          renderCustomThumbs();
+          applyWallpaper(`custom-${customWallpapers.length - 1}`);
+          document.getElementById('wpNote').textContent = 'saved';
+        } catch(err) {
+          console.error('Upload failed:', err);
+          document.getElementById('wpNote').textContent = 'upload failed';
+        }
+      }
+      this.value = '';
+    });
+
+    // ── Currency toggle ────────────────────────────────────────
+    function toggleCurrency() {
+      currency = currency === 'USD' ? 'SOL' : 'USD';
+      const pill = document.getElementById('curPill');
+      const lbl = document.getElementById('curLabel');
+      if (currency === 'USD') { pill.className = 'cur-pill usd'; setUsdPillIcon(); lbl.textContent = 'USD'; }
+      else { pill.className = 'cur-pill sol'; setSolPillIcon(); lbl.textContent = 'SOL'; }
+      renderCalendar();
+    }
+
+    // ── SOL price ──────────────────────────────────────────────
+    fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDT')
+      .then(r => r.json()).then(d => {
+        if (d.price) {
+          SOL_PRICE = parseFloat(d.price);
+          document.getElementById('rateLabel').textContent = `1 SOL = $${SOL_PRICE.toFixed(2)}`;
+          document.getElementById('modalRateHint').textContent = `1 SOL = $${SOL_PRICE.toFixed(2)} (Binance live)`;
+          renderCalendar();
+        }
+      }).catch(() => { document.getElementById('rateLabel').textContent = '1 SOL ≈ $87.00 (offline)'; });
+
+    // ── Helpers ────────────────────────────────────────────────
+    function key(y, m, d) { return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`; }
+
+    function fmtUSD(v) {
+      if (v == null) return '';
+      const abs = Math.abs(v);
+      const str = abs >= 1000 ? abs.toLocaleString('en-US', { maximumFractionDigits: 0 }) : abs.toFixed(2).replace(/\.?0+$/, '');
+      return v < 0 ? `-$${str}` : `$${str}`;
+    }
+    function fmtUSDPlain(v) {
+      const abs = Math.abs(v);
+      return abs >= 1000 ? abs.toLocaleString('en-US', { maximumFractionDigits: 0 }) : abs.toFixed(2).replace(/\.?0+$/, '');
+    }
+    function fmtSOLNum(v) {
+      if (v == null) return '';
+      const sol = Math.abs(v / SOL_PRICE);
+      return v < 0 ? `-${sol.toFixed(3)}` : sol.toFixed(3);
+    }
+    function fmtSOLAbs(v) { return Math.abs(v / SOL_PRICE).toFixed(3); }
+
+    function solValueHTML(v, iconSize = 12, iconClass = '') {
+      return `${SOL_SVG_INLINE(iconSize, iconClass)}<span>${fmtSOLNum(v)}</span>`;
+    }
+    function moneyAddedHTML(usdValue, solValue, iconSize = 10, iconClass = '') {
+      const safeSol = solValue != null ? Number(solValue) : Number(usdValue || 0) / SOL_PRICE;
+      return `<div>Added $${fmtUSDPlain(usdValue)}</div><div class="added-sub">${SOL_SVG_INLINE(iconSize, iconClass)}<span>${safeSol.toFixed(3)}</span></div>`;
+    }
+
+    function getCalculatedBalanceForDate(targetKey) {
+      const keys = Object.keys(data).sort();
+      let baseIndex = -1, balance = null;
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i]; if (k > targetKey) break;
+        const e = data[k];
+        if (e && e.accBalance != null && !isNaN(Number(e.accBalance))) { baseIndex = i; balance = Number(e.accBalance); }
+      }
+      if (balance == null) return null;
+      for (let i = baseIndex + 1; i < keys.length; i++) {
+        const k = keys[i]; if (k > targetKey) break;
+        const e = data[k]; if (!e) continue;
+        balance += Number(e.added || 0) + Number(e.pnl || 0);
+      }
+      return balance;
+    }
+
+    function makePnlEl(v) {
+      const el = document.createElement('div');
+      el.className = 'day-pnl ' + (v > 0 ? 'pos' : v < 0 ? 'neg' : 'neu');
+      if (currency === 'USD') { el.textContent = v === 0 ? '$0' : fmtUSD(v); }
+      else { if (v === 0) el.textContent = '0'; else el.innerHTML = solValueHTML(v, 11, 'sol-icon-sm'); }
+      return el;
+    }
+
+    // ── PnL Bar ────────────────────────────────────────────────
+    function renderPnlBar() {
+      const dim = new Date(curYear, curMonth + 1, 0).getDate();
+      let totalWin = 0, totalLoss = 0, winDays = 0, lossDays = 0, net = 0;
+      for (let d = 1; d <= dim; d++) {
+        const e = data[key(curYear, curMonth, d)];
+        if (e !== undefined) {
+          const p = Number(e.pnl || 0);
+          net += p;
+          if (p > 0) { totalWin += p; winDays++; }
+          if (p < 0) { totalLoss += Math.abs(p); lossDays++; }
+        }
+      }
+      const netEl = document.getElementById('pnlBarNet');
+      if (net === 0 && winDays === 0 && lossDays === 0) {
+        netEl.textContent = '';
+      } else {
+        netEl.className = 'pnl-bar-net ' + (net > 0 ? 'pos' : net < 0 ? 'neg' : 'neu');
+        netEl.textContent = currency === 'USD' ? fmtUSD(net) : fmtSOLNum(net) + ' SOL';
+      }
+      const total = totalWin + totalLoss;
+      const greenPct = total > 0 ? (totalWin / total) * 100 : 0;
+      const redPct = total > 0 ? (totalLoss / total) * 100 : 0;
+      document.getElementById('pnlBarGreen').style.width = greenPct + '%';
+      document.getElementById('pnlBarRed').style.width = redPct + '%';
+      const leftLbl = document.getElementById('pnlBarLeft');
+      const rightLbl = document.getElementById('pnlBarRight');
+      if (winDays > 0 || lossDays > 0) {
+        const winAmt = currency === 'USD' ? `$${fmtUSDPlain(totalWin)}` : `◎${fmtSOLAbs(totalWin)}`;
+        const lossAmt = currency === 'USD' ? `$${fmtUSDPlain(totalLoss)}` : `◎${fmtSOLAbs(totalLoss)}`;
+        leftLbl.textContent = `${winDays} / +${winAmt}`;
+        rightLbl.textContent = `${lossDays} / -${lossAmt}`;
+      } else {
+        leftLbl.textContent = ''; rightLbl.textContent = '';
+      }
+    }
+
+    // ── Summary ────────────────────────────────────────────────
+    function renderSummary() {
+      const dim = new Date(curYear, curMonth + 1, 0).getDate();
+      let totalAdded = 0, totalAddedSol = 0, lastDayKey = null;
+      for (let d = 1; d <= dim; d++) {
+        const k = key(curYear, curMonth, d), e = data[k];
+        if (e !== undefined) {
+          totalAdded += Number(e.added || 0);
+          totalAddedSol += Number(e.addedSol != null ? e.addedSol : Number(e.added || 0) / SOL_PRICE);
+          lastDayKey = k;
+        }
+      }
+      const accBalance = lastDayKey ? getCalculatedBalanceForDate(lastDayKey) : null;
+      const accClass = accBalance > 0 ? 'pos' : accBalance < 0 ? 'neg' : 'neu';
+      document.getElementById('summary').innerHTML = `
+      <div class="summary-subgrid" style="grid-template-columns:1fr 1fr;">
+        <div class="summary-card">
+          <div class="summary-card-label">Money Added</div>
+          <div class="summary-card-value added">
+            <div>$${fmtUSDPlain(totalAdded)}</div>
+            <div class="sub-added">${SOL_SVG_INLINE(12, 'sum-sol-icon')}<span>${totalAddedSol.toFixed(3)}</span></div>
+          </div>
+        </div>
+        <div class="summary-card">
+          <div class="summary-card-label">Acc Balance</div>
+          <div class="summary-card-value ${accClass}" style="flex-direction:column;align-items:flex-start;gap:2px;">
+            ${accBalance == null
+              ? `<span>Set on any day</span>`
+              : `<div>${fmtUSD(accBalance)}</div>
+                 <div class="sub-added">${SOL_SVG_INLINE(12, 'sum-sol-icon')}<span>${Math.abs(accBalance / SOL_PRICE).toFixed(3)}</span></div>`}
+          </div>
+        </div>
+      </div>`;
+    }
+
+    // ── Streak ─────────────────────────────────────────────────
+    function computeStreak() {
+      const dim = new Date(curYear, curMonth + 1, 0).getDate();
+      let best = 0, run = 0;
+      for (let d = 1; d <= dim; d++) {
+        const e = data[key(curYear, curMonth, d)];
+        if (e && e.pnl > 0) { run++; best = Math.max(best, run); } else { run = 0; }
+      }
+      let crun = 0;
+      for (let d = dim; d >= 1; d--) {
+        const e = data[key(curYear, curMonth, d)];
+        if (e && e.pnl > 0) crun++; else break;
+      }
+      const mo = MONTHS_SHORT[curMonth];
+      document.getElementById('streakInfo').innerHTML =
+        `Current Positive Streak <span>${crun}d</span> &nbsp;•&nbsp; Best in ${mo} <span>${best}d</span>`;
+    }
+
+    // ── Calendar ───────────────────────────────────────────────
+    function renderCalendar() {
+      document.getElementById('monthTitle').textContent = `${MONTHS_SHORT[curMonth]} ${curYear} UTC+0`;
+
+      const hdr = document.getElementById('dayHeaders');
+      hdr.innerHTML = '';
+      ['M', 'T', 'W', 'T', 'F', 'S', 'S'].forEach(d => {
+        const h = document.createElement('div'); h.className = 'day-header'; h.textContent = d; hdr.appendChild(h);
+      });
+
+      const grid = document.getElementById('calGrid');
+      grid.innerHTML = '';
+
+      const dim = new Date(curYear, curMonth + 1, 0).getDate();
+      let fd = new Date(curYear, curMonth, 1).getDay();
+      fd = (fd === 0) ? 6 : fd - 1;
+
+      const itm = today.getFullYear() === curYear && today.getMonth() === curMonth;
+
+      for (let i = 0; i < fd; i++) {
+        const e = document.createElement('div'); e.className = 'day-cell empty'; grid.appendChild(e);
+      }
+
+      for (let d = 1; d <= dim; d++) {
+        const k = key(curYear, curMonth, d), entry = data[k];
+        const cell = document.createElement('div');
+        let cls = 'day-cell';
+        if (entry) {
+          const hasAdded = Number(entry.added || 0) > 0;
+          const netDay = Number(entry.pnl || 0);
+          if (hasAdded) cls += ' added-day';
+          else cls += netDay > 0 ? ' profit' : netDay < 0 ? ' loss' : '';
+        }
+        if (itm && today.getDate() === d) cls += ' today';
+        if (entry && entry.note && entry.note.trim()) cls += ' has-note';
+        cell.className = cls;
+
+        const num = document.createElement('div');
+        num.className = 'day-num'; num.textContent = d;
+        cell.appendChild(num);
+
+        if (entry) {
+          const netDay = Number(entry.pnl || 0);
+          cell.appendChild(makePnlEl(netDay));
+          if (entry.added > 0) {
+            const added = document.createElement('div');
+            added.className = 'day-added';
+            added.innerHTML = moneyAddedHTML(entry.added, entry.addedSol, 9, 'sol-icon-sm');
+            cell.appendChild(added);
+          }
+          if (entry.note && entry.note.trim()) {
+            const tr = document.createElement('div');
+            tr.className = 'day-trades'; tr.textContent = 'note';
+            cell.appendChild(tr);
+          }
+        }
+
+        cell.addEventListener('click', () => openModal(k, d));
+        grid.appendChild(cell);
+      }
+
+      renderPnlBar();
+      renderSummary();
+      computeStreak();
+    }
+
+    // ── Modal ──────────────────────────────────────────────────
+    let syncing = false;
+    document.getElementById('inputUSD').addEventListener('input', () => {
+      if (syncing) return; syncing = true;
+      const v = parseFloat(document.getElementById('inputUSD').value);
+      document.getElementById('inputSOL').value = isNaN(v) ? '' : (v / SOL_PRICE).toFixed(4);
+      syncing = false;
+    });
+    document.getElementById('inputSOL').addEventListener('input', () => {
+      if (syncing) return; syncing = true;
+      const v = parseFloat(document.getElementById('inputSOL').value);
+      document.getElementById('inputUSD').value = isNaN(v) ? '' : (v * SOL_PRICE).toFixed(2);
+      syncing = false;
+    });
+    document.getElementById('inputAddedUSD').addEventListener('input', () => {
+      if (syncing) return; syncing = true;
+      const v = parseFloat(document.getElementById('inputAddedUSD').value);
+      document.getElementById('inputAddedSOL').value = isNaN(v) ? '' : (Math.abs(v) / SOL_PRICE).toFixed(4);
+      syncing = false;
+    });
+    document.getElementById('inputAddedSOL').addEventListener('input', () => {
+      if (syncing) return; syncing = true;
+      const v = parseFloat(document.getElementById('inputAddedSOL').value);
+      document.getElementById('inputAddedUSD').value = isNaN(v) ? '' : (Math.abs(v) * SOL_PRICE).toFixed(2);
+      syncing = false;
+    });
+    document.getElementById('inputAccUSD').addEventListener('input', () => {
+      if (syncing) return; syncing = true;
+      const v = parseFloat(document.getElementById('inputAccUSD').value);
+      document.getElementById('inputAccSOL').value = isNaN(v) ? '' : (v / SOL_PRICE).toFixed(4);
+      syncing = false;
+    });
+    document.getElementById('inputAccSOL').addEventListener('input', () => {
+      if (syncing) return; syncing = true;
+      const v = parseFloat(document.getElementById('inputAccSOL').value);
+      document.getElementById('inputAccUSD').value = isNaN(v) ? '' : (v * SOL_PRICE).toFixed(2);
+      syncing = false;
+    });
+
+    function openModal(k, d) {
+      editKey = k; const entry = data[k];
+      document.getElementById('modalTitle').textContent = `${MONTHS[curMonth]} ${d}, ${curYear}`;
+      document.getElementById('modalRateHint').textContent = `1 SOL = $${SOL_PRICE.toFixed(2)} (Binance live)`;
+      document.getElementById('inputUSD').value = entry ? Number(entry.pnl || 0).toFixed(2) : '';
+      document.getElementById('inputSOL').value = entry ? (Number(entry.pnl || 0) / SOL_PRICE).toFixed(4) : '';
+      document.getElementById('inputAddedUSD').value = entry && entry.added ? Number(entry.added).toFixed(2) : '';
+      document.getElementById('inputAddedSOL').value = entry && (entry.addedSol != null || entry.added) ? Number(entry.addedSol != null ? entry.addedSol : Number(entry.added || 0) / SOL_PRICE).toFixed(4) : '';
+      document.getElementById('inputAccUSD').value = entry && entry.accBalance != null ? Number(entry.accBalance).toFixed(2) : '';
+      document.getElementById('inputAccSOL').value = entry && (entry.accBalanceSol != null || entry.accBalance != null) ? Number(entry.accBalanceSol != null ? entry.accBalanceSol : Number(entry.accBalance || 0) / SOL_PRICE).toFixed(4) : '';
+      document.getElementById('inputNote').value = entry ? (entry.note || '') : '';
+      document.getElementById('inputUSD').classList.remove('input-error');
+      document.getElementById('delBtn').classList.toggle('show', !!entry);
+      document.getElementById('modalBg').classList.add('open');
+      setTimeout(() => document.getElementById('inputNote').focus(), 50);
+    }
+
+    document.getElementById('closeModal').addEventListener('click', () =>
+      document.getElementById('modalBg').classList.remove('open')
+    );
+    document.getElementById('modalBg').addEventListener('click', e => {
+      if (e.target === document.getElementById('modalBg'))
+        document.getElementById('modalBg').classList.remove('open');
+    });
+
+    document.getElementById('saveBtn').addEventListener('click', async () => {
+      const pnlUSD = parseFloat(document.getElementById('inputUSD').value);
+      const addedUSD = parseFloat(document.getElementById('inputAddedUSD').value);
+      const addedSOL = parseFloat(document.getElementById('inputAddedSOL').value);
+      const accUSD = parseFloat(document.getElementById('inputAccUSD').value);
+      const accSOL = parseFloat(document.getElementById('inputAccSOL').value);
+      const pnlValue = isNaN(pnlUSD) ? 0 : pnlUSD;
+      const addedValueUSD = !isNaN(addedUSD) ? Math.abs(addedUSD) : (!isNaN(addedSOL) ? Math.abs(addedSOL * SOL_PRICE) : 0);
+      const addedValueSOL = !isNaN(addedSOL) ? Math.abs(addedSOL) : (!isNaN(addedUSD) ? Math.abs(addedUSD / SOL_PRICE) : 0);
+      const accValueUSD = !isNaN(accUSD) ? accUSD : (!isNaN(accSOL) ? accSOL * SOL_PRICE : null);
+      const accValueSOL = !isNaN(accSOL) ? accSOL : (!isNaN(accUSD) ? accUSD / SOL_PRICE : null);
+
+      if (isNaN(pnlUSD) && isNaN(addedUSD) && isNaN(addedSOL) && isNaN(accUSD) && isNaN(accSOL)) {
+        document.getElementById('inputUSD').classList.add('input-error'); return;
+      }
+      document.getElementById('inputUSD').classList.remove('input-error');
+
+      const note = document.getElementById('inputNote').value.trim();
+      const entry = { pnl: pnlValue, added: addedValueUSD, addedSol: addedValueSOL, accBalance: accValueUSD, accBalanceSol: accValueSOL, note };
+
+      data[editKey] = entry;
+      document.getElementById('modalBg').classList.remove('open');
+      renderCalendar();
+
+      await persist(editKey, entry);
+    });
+
+    document.getElementById('delBtn').addEventListener('click', async () => {
+      const k = editKey;
+      delete data[k];
+      document.getElementById('modalBg').classList.remove('open');
+      renderCalendar();
+
+      await deleteEntry(k);
+    });
+
+    document.addEventListener('keydown', e => {
+      if (!document.getElementById('modalBg').classList.contains('open')) return;
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) document.getElementById('saveBtn').click();
+      if (e.key === 'Escape') document.getElementById('modalBg').classList.remove('open');
+    });
+
+    document.getElementById('prevBtn').addEventListener('click', () => {
+      curMonth--; if (curMonth < 0) { curMonth = 11; curYear--; } renderCalendar();
+    });
+    document.getElementById('nextBtn').addEventListener('click', () => {
+      curMonth++; if (curMonth > 11) { curMonth = 0; curYear++; } renderCalendar();
+    });
+    document.getElementById('todayBtn').addEventListener('click', () => {
+      curYear = today.getFullYear(); curMonth = today.getMonth(); renderCalendar();
+    });
+
+    // ── Boot ───────────────────────────────────────────────────
+    renderCustomThumbs();
+    applyWallpaper(activeWp);
+    renderCalendar();
+    loadAllData();
+    loadWallpaper();
+  </script>
+</body>
+
+</html>
